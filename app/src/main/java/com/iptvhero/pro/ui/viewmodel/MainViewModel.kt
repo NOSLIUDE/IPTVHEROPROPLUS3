@@ -7,13 +7,13 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.iptvhero.pro.data.download.OfflineDownloadManager
+import com.iptvhero.pro.data.download.OfflineDownloadState
 import com.iptvhero.pro.data.local.ChannelEntity
 import com.iptvhero.pro.data.local.ProfileEntity
 import com.iptvhero.pro.data.repository.BulkProgress
 import com.iptvhero.pro.data.repository.EpgProgramItem
 import com.iptvhero.pro.data.repository.IptvRepository
-import com.iptvhero.pro.data.download.OfflineDownloadManager
-import com.iptvhero.pro.data.download.OfflineDownloadState
 import com.iptvhero.pro.data.repository.MediaDetails
 import com.iptvhero.pro.data.repository.SeriesEpisode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -68,7 +68,7 @@ class MainViewModel(
 ) : ViewModel() {
 
     private val prefs = context.getSharedPreferences("iptv_hero_prefs", Context.MODE_PRIVATE)
-    val downloadManager = OfflineDownloadManager(context.applicationContext)
+    val downloadManager: OfflineDownloadManager = OfflineDownloadManager(context.applicationContext)
     val downloadStates: StateFlow> = downloadManager.states
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -76,7 +76,7 @@ class MainViewModel(
 
     val profiles: Flow<List<ProfileEntity>> = repository.allProfiles
 
-    var activeProfile by mutableStateOf<ProfileEntity?>(null)
+    var activeProfile: ProfileEntity? by mutableStateOf(null)
         private set
 
     private val activeProfileIdFlow = MutableStateFlow<Long?>(null)
