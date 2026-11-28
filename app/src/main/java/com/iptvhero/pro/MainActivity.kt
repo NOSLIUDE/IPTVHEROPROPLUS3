@@ -1,10 +1,10 @@
 package com.iptvhero.pro
 
 import android.os.Bundle
-import android.view.WindowManager
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
 import com.iptvhero.pro.data.local.AppDatabase
 import com.iptvhero.pro.data.repository.IptvRepository
 import com.iptvhero.pro.ui.navigation.AppNavigation
@@ -14,11 +14,10 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
+    private lateinit var mainViewModel: MainViewModel
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Impede que a tela da Smart TV / TV Box entre em modo de descanso
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val database = AppDatabase.getDatabase(applicationContext)
         val httpClient = OkHttpClient.Builder()
@@ -41,18 +40,30 @@ class MainActivity : ComponentActivity() {
             httpClient = httpClient
         )
         val factory = MainViewModelFactory(repository, applicationContext)
+        mainViewModel = ViewModelProvider(this, factory)[MainViewModel::class.java]
 
         setContent {
-            val viewModel: MainViewModel = viewModel(factory = factory)
             AppNavigation(
-                viewModel = viewModel,
+                viewModel = mainViewModel,
                 onExitApp = { finish() }
             )
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val state = mainViewModel.uiState.value
+        if (state.playbackPlaylistUrls.isNotEmpty() && (event?.repeatCount ?: 0) == 0) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    mainViewModel.stepChannel(1)
+                    return true
+                }
+                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    mainViewModel.stepChannel(-1)
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 }
