@@ -60,6 +60,7 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(
     streamUrl: String?,
     channelTitle: String,
+    channelStepPulse: Int = 0,
     epgItems: List<EpgProgramItem> = emptyList(),
     isLoadingEpg: Boolean = false,
     onStepChannel: (Int) -> Unit = {},
@@ -79,7 +80,6 @@ fun PlayerScreen(
         ExoPlayer.Builder(context.applicationContext).build()
     }
 
-    // Oculta barra de status e barra de navegação do Android/TV para tela cheia real
     DisposableEffect(context) {
         val activity = context as? Activity
         val window = activity?.window
@@ -104,14 +104,12 @@ fun PlayerScreen(
         runCatching { playerFocusRequester.requestFocus() }
     }
 
-    // Garante que o foco volte ao container principal sempre que a barra de controles for ocultada
-    LaunchedEffect(controlsVisible) {
-        if (!controlsVisible) {
-            runCatching { playerFocusRequester.requestFocus() }
+    LaunchedEffect(channelStepPulse) {
+        if (channelStepPulse > 0) {
+            revealControlsTemporarily()
         }
     }
 
-    // Auto-oculta a barra inferior (< CATALOGO, CH -, CH +, canal e EPG) após 5 segundos sem interação
     LaunchedEffect(controlsVisible, interactionTick) {
         if (controlsVisible) {
             delay(5000L)
