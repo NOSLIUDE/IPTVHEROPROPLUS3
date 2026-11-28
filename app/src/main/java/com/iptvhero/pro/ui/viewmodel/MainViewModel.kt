@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
@@ -58,13 +57,9 @@ data class MainUiState(
     val playbackPlaylistUrls: List<String> = emptyList(),
     val playbackPlaylistRemoteIds: List<String?> = emptyList(),
     val playbackIndex: Int = -1,
+    val channelStepPulse: Int = 0,
     val currentEpgItems: List<EpgProgramItem> = emptyList(),
-    val isLoadingEpg: Boolean = false,
-    // SplashScreen: ativa na 1ª inicialização e quando há atualização da Hero Lista até criar os perfis
-    val showSplashScreen: Boolean = true,
-    val splashStatusText: String = "Preparando Hero Lista...",
-    val splashProgress: Float = 0.05f,
-    val splashErrorMessage: String? = null
+    val isLoadingEpg: Boolean = false
 )
 
 class MainViewModel(
@@ -74,7 +69,7 @@ class MainViewModel(
 
     private val prefs = context.getSharedPreferences("iptv_hero_prefs", Context.MODE_PRIVATE)
     val downloadManager = OfflineDownloadManager(context.applicationContext)
-    val downloadStates: StateFlow<Map<String, OfflineDownloadState>> = downloadManager.states
+    val downloadStates: StateFlow> = downloadManager.states
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -106,137 +101,7 @@ class MainViewModel(
                 lastOpenedChannelTitle = savedTitle
             )
         }
-        runStartupHeroFlow()
-    }
-
-
-    fun runStartupHeroFlow() {
-        viewModelScope.launch {
-            val savedHash = prefs.getString("hero_list_hash", null)
-            val existingProfiles = runCatching { repository.allProfiles.first() }.getOrDefault(emptyList())
-            val isFirstLaunch = savedHash.isNullOrBlank() || existingProfiles.isEmpty()
-
-            _uiState.update {
-                it.copy(
-                    showSplashScreen = true,
-                    splashErrorMessage = null,
-                    splashProgress = 0.10f,
-                    splashStatusText = if (isFirstLaunch) {
-                        "Primeira inicialização: carregando Hero Lista..."
-                    } else {
-                        "Verificando atualização da Hero Lista..."
-                    }
-                )
-            }
-
-            try {
-                val (rawText, urls) = repository.fetchHeroListRaw(IptvRepository.HERO_LIST_URL)
-                val newHash = repository.sha256Hex(rawText)
-                val hasUpdate = savedHash != null && savedHash != newHash
-
-                if (isFirstLaunch || hasUpdate) {
-                    _uiState.update {
-                        it.copy(
-                            showSplashScreen = true,
-                            splashProgress = 0.20f,
-                            splashStatusText = if (isFirstLaunch) {
-                                "Processando ${urls.size} listas e criando perfis..."
-                            } else {
-                                "Atualização da Hero Lista detectada! Processando ${urls.size} listas..."
-                            }
-                        )
-                    }
-                    processHeroAndCreateProfilesOnSplash(urls = urls, hash = newHash)
-                } else {
-                    val active = repository.getActiveProfile() ?: existingProfiles.firstOrNull()
-                    activeProfile = active
-                    activeProfileIdFlow.value = active?.id
-                    _uiState.update {
-                        it.copy(
-                            showSplashScreen = false,
-                            splashProgress = 1f,
-                            splashErrorMessage = null
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                val active = repository.getActiveProfile() ?: existingProfiles.firstOrNull()
-                activeProfile = active
-                activeProfileIdFlow.value = active?.id
-
-                if (!isFirstLaunch && existingProfiles.isNotEmpty()) {
-                    _uiState.update {
-                        it.copy(
-                            showSplashScreen = false,
-                            splashErrorMessage = null,
-                            errorMessage = "Não foi possível verificar atualização da Hero Lista agora: ${e.message ?: "Falha de rede"}"
-                        )
-                    }
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            showSplashScreen = true,
-                            splashErrorMessage = "Falha ao carregar Hero Lista: ${e.message ?: "Verifique a conexão"}"
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun processHeroAndCreateProfilesOnSplash(urls: List<String>, hash: String) {
-        _uiState.update {
-            it.copy(
-                isLoading = true,
-                errorMessage = null,
-                splashErrorMessage = null,
-                showSplashScreen = true,
-                splashProgress = 0.20f,
-                splashStatusText = "Processando ${urls.size} listas e criando perfis..."
-            )
-        }
-
-        val (ok, fail) = repository.processBulkLines(urls, isHeroOrigin = true) { prog ->
-            val ratio = if (prog.total > 0) prog.current.toFloat() / prog.total.toFloat() else 0f
-            val mappedProgress = (0.20f + (ratio * 0.78f)).coerceIn(0.20f, 0.98f)
-            val status = "Criando perfis: ${prog.current}/${prog.total} (OK: ${prog.success} | Falhas: ${prog.failed})"
-            _uiState.update {
-                it.copy(
-                    bulkProgress = prog,
-                    splashProgress = mappedProgress,
-                    splashStatusText = status,
-                    successMessage = status
-                )
-            }
-        }
-
-        prefs.edit()
-            .putString("hero_list_hash", hash)
-            .putLong("hero_list_checked_at", System.currentTimeMillis())
-            .apply()
-
-        val createdProfiles = runCatching { repository.allProfiles.first() }.getOrDefault(emptyList())
-        val active = repository.getActiveProfile() ?: createdProfiles.firstOrNull()
-        activeProfile = active
-        activeProfileIdFlow.value = active?.id
-
-        _uiState.update {
-            it.copy(
-                isLoading = false,
-                bulkProgress = null,
-                showSplashScreen = false,
-                splashProgress = 1f,
-                splashStatusText = "Perfis criados!",
-                splashErrorMessage = null,
-                successMessage = "Hero Lista concluída! Perfis criados: $ok | Falhas: $fail"
-            )
-        }
-    }
-
-    fun dismissSplashIfPossible() {
-        _uiState.update {
-            it.copy(showSplashScreen = false, splashErrorMessage = null)
-        }
+        loadActiveProfile()
     }
 
     fun saveNavigationHistory(
@@ -273,10 +138,6 @@ class MainViewModel(
         }
     }
 
-    /**
-     * Identico ao activateProfile(id) do index_2.html:
-     * Ativa o perfil e busca os canais/filmes/series da fonte (Xtream ou M3U) se necessario.
-     */
     fun selectProfile(profileId: Long, onReady: (() -> Unit)? = null) {
         _uiState.update {
             it.copy(
@@ -358,10 +219,6 @@ class MainViewModel(
         }
     }
 
-    /**
-     * Identico ao loadHeroList() do index_2.html:
-     * Baixa o arquivo all_in_one.txt com cache-bust, calcula SHA-256 e compara com a ultima versao.
-     */
     fun loadHeroListFromGithub(url: String = IptvRepository.HERO_LIST_URL, force: Boolean = false) {
         _uiState.update {
             it.copy(
@@ -406,22 +263,49 @@ class MainViewModel(
         val hash = _uiState.value.pendingHeroHash.orEmpty()
         _uiState.update { it.copy(pendingHeroUrls = null, pendingHeroMessage = null) }
         viewModelScope.launch {
-            processHeroAndCreateProfilesOnSplash(urls = urls, hash = hash)
+            executeHeroBulk(urls, hash)
         }
     }
 
     fun dismissPendingHeroList() {
-        _uiState.update { it.copy(pendingHeroUrls = null, pendingHeroMessage = null, isLoading = false, showSplashScreen = false) }
+        _uiState.update { it.copy(pendingHeroUrls = null, pendingHeroMessage = null, isLoading = false) }
     }
 
     private suspend fun executeHeroBulk(urls: List<String>, hash: String) {
-        processHeroAndCreateProfilesOnSplash(urls = urls, hash = hash)
+        _uiState.update {
+            it.copy(
+                isLoading = true,
+                errorMessage = null,
+                successMessage = "Processando ${urls.size} listas da Hero Lista..."
+            )
+        }
+        val (ok, fail) = repository.processBulkLines(urls, isHeroOrigin = true) { prog ->
+            _uiState.update {
+                it.copy(
+                    bulkProgress = prog,
+                    successMessage = "Processando ${prog.current}/${prog.total} (OK: ${prog.success} | Falhas: ${prog.failed})"
+                )
+            }
+        }
+
+        prefs.edit()
+            .putString("hero_list_hash", hash)
+            .putLong("hero_list_checked_at", System.currentTimeMillis())
+            .apply()
+
+        val active = repository.getActiveProfile()
+        activeProfile = active
+        activeProfileIdFlow.value = active?.id
+
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                bulkProgress = null,
+                successMessage = "Hero Lista concluida! Criados: $ok | Falhas: $fail"
+            )
+        }
     }
 
-    /**
-     * Identico ao loadBulkTXT / processBulk do index_2.html:
-     * Cada linha vira um perfil de heroi individual.
-     */
     fun importBatchTxt(fileContent: String) {
         val lines = fileContent.split(Regex("\r?\n"))
             .map { it.trim() }
@@ -555,7 +439,6 @@ class MainViewModel(
                     }
                 }
 
-                // Fallback para listas M3U ou séries já listadas por episódio (ex: "Nome S01E02")
                 val baseName = extractSeriesBaseTitle(seriesChannel.title)
                 val matching = allSeriesItems.filter {
                     extractSeriesBaseTitle(it.title).equals(baseName, ignoreCase = true)
@@ -604,7 +487,6 @@ class MainViewModel(
             .trim()
             .ifBlank { rawTitle.trim() }
     }
-
 
     fun openMediaDetails(channel: ChannelEntity, allSeriesItems: List<ChannelEntity> = emptyList()) {
         val isSeries = channel.contentType.equals("SERIES", ignoreCase = true)
@@ -699,7 +581,6 @@ class MainViewModel(
 
                 val existing = downloadManager.checkExistingFile(dlKey, details.title, details.extension)
                 if (existing.isCompleted) {
-                    // Refresh state map if file exists on disk
                     downloadManager.checkExistingFile(dlKey, details.title, details.extension)
                 }
 
@@ -837,6 +718,7 @@ class MainViewModel(
                 playbackPlaylistUrls = urls,
                 playbackPlaylistRemoteIds = remoteIds,
                 playbackIndex = startIndex,
+                channelStepPulse = it.channelStepPulse + 1,
                 currentEpgItems = emptyList()
             )
         }
@@ -865,6 +747,7 @@ class MainViewModel(
                 currentStreamUrl = nextUrl,
                 currentChannelTitle = nextTitle,
                 playbackIndex = nextIdx,
+                channelStepPulse = it.channelStepPulse + 1,
                 currentEpgItems = emptyList()
             )
         }
