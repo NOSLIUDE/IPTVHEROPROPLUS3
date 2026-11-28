@@ -38,7 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -104,6 +104,13 @@ fun PlayerScreen(
         runCatching { playerFocusRequester.requestFocus() }
     }
 
+    // Garante que o foco volte ao container principal sempre que a barra de controles for ocultada
+    LaunchedEffect(controlsVisible) {
+        if (!controlsVisible) {
+            runCatching { playerFocusRequester.requestFocus() }
+        }
+    }
+
     // Auto-oculta a barra inferior (< CATALOGO, CH -, CH +, canal e EPG) após 5 segundos sem interação
     LaunchedEffect(controlsVisible, interactionTick) {
         if (controlsVisible) {
@@ -135,7 +142,7 @@ fun PlayerScreen(
                 controlsVisible = !controlsVisible
                 if (controlsVisible) interactionTick += 1
             }
-            .onKeyEvent { event ->
+            .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
                     when (event.key) {
                         Key.ChannelUp, Key.MediaNext -> {
